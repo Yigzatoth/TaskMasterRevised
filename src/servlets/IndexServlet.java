@@ -3,67 +3,92 @@ package servlets;
 import java.io.IOException;
 
 import GuiFormulario.Design.GuiConstants;
+import GuiFormulario.Modelos.Activity;
+import GuiFormulario.Modelos.Item;
+import GuiFormulario.Modelos.Person;
+import GuiFormulario.Modelos.Task;
+import GuiFormulario.Persistencia.ConfigManager;
+import GuiFormulario.Persistencia.SerialManager;
+import GuiFormulario.Persistencia.TaskDAO;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
-/**
- * Servlet implementation class indexServlet
- */
 @WebServlet("/IndexServlet")
 public class IndexServlet extends HttpServlet {
 	private static final long serialVersionUID = 1L;
 
-	/**
-	 * @see HttpServlet#HttpServlet()
-	 */
-	public IndexServlet() {
-		super();
-		// TODO Auto-generated constructor stub
-	}
-
-	/**
-	 * @see HttpServlet#doGet(HttpServletRequest request, HttpServletResponse
-	 *      response)
-	 */
-	protected void doGet(HttpServletRequest request, HttpServletResponse response)
-			throws ServletException, IOException {
-		doPost(request, response);
-	}
-
-	/**
-	 * @see HttpServlet#doPost(HttpServletRequest request, HttpServletResponse
-	 *      response)
-	 */
 	protected void doPost(HttpServletRequest request, HttpServletResponse response)
-			throws ServletException, IOException {
+	        throws ServletException, IOException {
 
-		// 1. Instancia o teu modelo
-		GuiFormulario.Modelos.Task task = new GuiFormulario.Modelos.Task();
+	    Task task = new Task();
 
-		// 2. Preenche os dados a partir do formulário
-		task.setMiscellaneous(request.getParameter("textInput"));
+	    // 1. Entrada e Serial
+	    String entryType = request.getParameter("entryType");
+	    task.setEntryType(entryType);
 
-		// 3. Define o número de série (Fundamental para o SaveManager gerar o ficheiro
-		// .ser)
-		int novoSerial = GuiFormulario.Persistencia.SerialManager.obterProximoSerial();
-		task.setSerialNr(novoSerial);
+	    if ("Modify entry".equals(entryType)) {
+	        String serialStr = request.getParameter("serialModify");
+	        task.setSerialNr(Integer.parseInt(serialStr != null ? serialStr : "-1"));
+	    } else {
+	        int novoSerial = SerialManager.obterProximoSerial();
+	        task.setSerialNr(novoSerial);
+	        SerialManager.atualizarContador(novoSerial);
+	    }
 
-		// Atualiza o ficheiro contador.txt para que a próxima tarefa receba o número
-		// seguinte (ex: 2)
-		GuiFormulario.Persistencia.SerialManager.atualizarContador(novoSerial);
+	    // 2. Data e Duração
+	    try {
+	        String dateStr = request.getParameter("taskDate");
+	        if (dateStr != null && !dateStr.isEmpty()) {
+	            task.setDate(java.sql.Date.valueOf(dateStr));
+	        }
+	        task.setDuration(Integer.parseInt(request.getParameter("duration")));
+	    } catch (Exception e) {
+	        task.setDuration(1); // Default seguro
+	    }
 
-		// 4. Chama o Proxy e manda gravar APENAS em ficheiro (true, false)
-		GuiFormulario.Persistencia.TaskDAO dm = new GuiFormulario.Persistencia.DataManagerProxy();
-		dm.save(task, true, false);
+	    // 3. Pessoa (Lógica replicada do PersonTextCombo)
+	    String nomePessoa = request.getParameter("personName");
+	    String parentesco = request.getParameter("relation");
+	    task.setPerson(new Person(nomePessoa != null ? nomePessoa.trim() : "", parentesco));
 
-		// 5. Guarda o Bean na sessão
-		request.getSession().setAttribute(GuiConstants.SESSION_KEY_TASK, task);
+	    // 4. Atividade (Espelhamento exato da lógica do ActivitySectionPanel)
+	    boolean ehRegular = "Yes".equals(request.getParameter("isRegular"));
+	    String atividadeNome;
 
-		// 6. Redirecionamento
-		response.sendRedirect(request.getContextPath() + "/NextPage.jsp");
+	    if (ehRegular) {
+	        atividadeNome = request.getParameter("activityNameRegular");
+	    } else {
+	        atividadeNome = request.getParameter("activityNameOccasional");
+	        String detalhes = request.getParameter("activityOthers");
+	        // Validação idêntica ao RootPanel.java
+	        if (detalhes != null && !detalhes.trim().isEmpty()) {
+	            atividadeNome += " (" + detalhes.trim() + ")";
+	        }
+	    }
+	    task.setActivity(new Activity(atividadeNome, ehRegular));
+
+	    // 5. Miscelânea
+	    String misc = request.getParameter("textInput");
+	    task.setMiscellaneous(misc != null ? misc.trim() : "");
+
+	    // 6. Itens (Verificação estrita de constantes do Item.java)
+	    if (request.getParameter("itemWater") != null) task.addItem(new Item(Item.ID_WATER, "Water"));
+	    if (request.getParameter("itemFood") != null) task.addItem(new Item(Item.ID_FOOD, "Food"));
+	    if (request.getParameter("itemTickets") != null) task.addItem(new Item(Item.ID_TICKETS, "Tickets"));
+	    if (request.getParameter("itemIdCard") != null) task.addItem(new Item(Item.ID_ID, "ID"));
+
+	    // 7. Gravação (com validação de sucesso)
+	    TaskDAO dm = ConfigManager.getTaskDAO();
+	    boolean sucesso = dm.save(task, true, false);
+
+	    if (sucesso) {
+	        request.getSession().setAttribute(GuiConstants.SESSION_KEY_TASK, task);
+	        response.sendRedirect(request.getContextPath() + "/NextPage.jsp");
+	    } else {
+	        response.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Erro crítico na gravação da tarefa.");
+	    }
 	}
-
 }
